@@ -27,15 +27,15 @@ jobs:
           sed -i 's/^  DEVICE_MODEL := GAPM-7200$/&\n  SUPPORTED_DEVICES += lgu,gapm-7200u/' target/linux/ramips/image/mt7621.mk
           grep -q 'lgu,gapm-7200u' target/linux/ramips/image/mt7621.mk
           B=target/linux/ramips/mt7621/base-files/etc
-          # Unique MAC per unit: take it from Config (ethaddr), not the generic Factory value
-          sed -i '/mercury,gapm7200)/,/;;/ s/mtd_get_mac_binary Factory 0x4/mtd_get_mac_ascii Config ethaddr/' $B/board.d/02_network $B/hotplug.d/ieee80211/10_fix_wifi_mac
-          for f in $B/board.d/02_network $B/hotplug.d/ieee80211/10_fix_wifi_mac; do
-            sed -n '/mercury,gapm7200)/,/;;/p' $f | grep -q 'mtd_get_mac_ascii Config ethaddr'
-          done
+          # Unique MAC per unit: read from Config (ethaddr). Wi-Fi in hotplug, ports in lib/preinit/05_vip_mac
+          sed -i '/mercury,gapm7200)/,/;;/ s/mtd_get_mac_binary Factory 0x4/mtd_get_mac_ascii Config ethaddr/' $B/hotplug.d/ieee80211/10_fix_wifi_mac
+          sed -i '/mercury,gapm7200)/,/;;/ { /_mac=/d }' $B/board.d/02_network
+          sed -n '/mercury,gapm7200)/,/;;/p' $B/hotplug.d/ieee80211/10_fix_wifi_mac | grep -q 'mtd_get_mac_ascii Config ethaddr'
+          if sed -n '/mercury,gapm7200)/,/;;/p' $B/board.d/02_network | grep -q '_mac='; then exit 1; fi
 
       - name: VIP settings
         run: |
-          mkdir -p openwrt/files/etc/init.d openwrt/files/etc/uci-defaults
+          mkdir -p openwrt/files/etc/init.d
 
           cat > openwrt/files/etc/init.d/nopause <<'END'
           #!/bin/sh /etc/rc.common
@@ -48,16 +48,13 @@ jobs:
           END
           chmod +x openwrt/files/etc/init.d/nopause
 
-          cat > openwrt/files/etc/uci-defaults/99-vip <<'END'
-          /etc/init.d/firewall disable
-          /etc/init.d/odhcpd disable
-          exit 0
-          END
-
       - name: VIP interface
         run: |
           tar -xzf vip.tar.gz -C openwrt
           test -f openwrt/files/usr/share/ucode/luci/template/themes/bootstrap/sysauth.ut
+          test -f openwrt/files/lib/preinit/05_vip_mac
+          test -f openwrt/files/etc/hotplug.d/ieee80211/99-vip-wifi
+          test -f openwrt/files/etc/sysctl.d/99-vip-ipv6.conf
           chmod -R a+rX openwrt/files
 
       - name: Configure
@@ -69,17 +66,33 @@ jobs:
           CONFIG_TARGET_ramips=y
           CONFIG_TARGET_ramips_mt7621=y
           CONFIG_TARGET_ramips_mt7621_DEVICE_mercury_gapm7200=y
-          CONFIG_PACKAGE_luci=y
+          # LuCI without the "luci" bundle, so PPP and Arabic are not pulled in
+          CONFIG_PACKAGE_luci-mod-admin-full=y
+          CONFIG_PACKAGE_luci-theme-bootstrap=y
+          CONFIG_PACKAGE_luci-app-firewall=y
+          CONFIG_PACKAGE_luci-app-package-manager=y
+          CONFIG_PACKAGE_rpcd-mod-rrdns=y
+          CONFIG_PACKAGE_uhttpd=y
+          CONFIG_PACKAGE_uhttpd-mod-ubus=y
           CONFIG_PACKAGE_luci-app-watchcat=y
           CONFIG_PACKAGE_lldpd=y
           CONFIG_PACKAGE_ethtool=y
           CONFIG_PACKAGE_coreutils=y
-          CONFIG_LUCI_LANG_ar=y
+          # Removed: DHCP/DNS server, DHCPv6, PPP (IPv6 itself is switched off in files/etc/sysctl.d)
+          # CONFIG_PACKAGE_dnsmasq is not set
+          # CONFIG_PACKAGE_odhcpd-ipv6only is not set
+          # CONFIG_PACKAGE_odhcp6c is not set
+          # CONFIG_PACKAGE_ppp is not set
+          # CONFIG_PACKAGE_ppp-mod-pppoe is not set
           END
           make defconfig
+          for p in ethtool lldpd watchcat luci-app-watchcat luci-mod-admin-full luci-theme-bootstrap uhttpd dropbear nftables-json wpad-basic-mbedtls; do
+            grep -q "^CONFIG_PACKAGE_$p=y" .config || { echo "missing $p"; exit 1; }
+          done
+          for p in dnsmasq odhcpd-ipv6only odhcp6c ppp luci-proto-ppp luci-i18n-base-ar; do
+            ! grep -q "^CONFIG_PACKAGE_$p=y" .config || { echo "still selected $p"; exit 1; }
+          done
           grep -q '^CONFIG_TARGET_ramips_mt7621_DEVICE_mercury_gapm7200=y' .config
-          grep -q '^CONFIG_PACKAGE_ethtool=y' .config
-          grep -q '^CONFIG_PACKAGE_luci-i18n-base-ar=' .config
 
       - name: Build
         run: |
