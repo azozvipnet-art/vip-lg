@@ -6,6 +6,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
+      - name: Get VIP files
+        uses: actions/checkout@v4
+
       - name: Tools
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
@@ -23,6 +26,12 @@ jobs:
           git am ../dev/device/000[1-6]*.patch
           sed -i 's/^  DEVICE_MODEL := GAPM-7200$/&\n  SUPPORTED_DEVICES += lgu,gapm-7200u/' target/linux/ramips/image/mt7621.mk
           grep -q 'lgu,gapm-7200u' target/linux/ramips/image/mt7621.mk
+          B=target/linux/ramips/mt7621/base-files/etc
+          # Unique MAC per unit: take it from Config (ethaddr), not the generic Factory value
+          sed -i '/mercury,gapm7200)/,/;;/ s/mtd_get_mac_binary Factory 0x4/mtd_get_mac_ascii Config ethaddr/' $B/board.d/02_network $B/hotplug.d/ieee80211/10_fix_wifi_mac
+          for f in $B/board.d/02_network $B/hotplug.d/ieee80211/10_fix_wifi_mac; do
+            sed -n '/mercury,gapm7200)/,/;;/p' $f | grep -q 'mtd_get_mac_ascii Config ethaddr'
+          done
 
       - name: VIP settings
         run: |
@@ -45,6 +54,15 @@ jobs:
           exit 0
           END
 
+      - name: VIP interface
+        run: |
+          tar -xzf vip.tar.gz -C openwrt
+          git clone -q https://github.com/jerrykuku/luci-theme-argon.git openwrt/package/luci-theme-argon
+          git -C openwrt/package/luci-theme-argon checkout -q 2480bac3c54b6dddcbef463b7bb106230deac9ae
+          python3 openwrt/brand.py openwrt/package/luci-theme-argon/ucode/template/themes/argon/sysauth.ut
+          rm openwrt/brand.py
+          chmod -R a+rX openwrt/files
+
       - name: Configure
         run: |
           cd openwrt
@@ -58,10 +76,15 @@ jobs:
           CONFIG_PACKAGE_luci-app-watchcat=y
           CONFIG_PACKAGE_lldpd=y
           CONFIG_PACKAGE_ethtool=y
+          CONFIG_PACKAGE_coreutils=y
+          CONFIG_PACKAGE_luci-theme-argon=y
+          CONFIG_LUCI_LANG_ar=y
           END
           make defconfig
           grep -q '^CONFIG_TARGET_ramips_mt7621_DEVICE_mercury_gapm7200=y' .config
           grep -q '^CONFIG_PACKAGE_ethtool=y' .config
+          grep -q '^CONFIG_PACKAGE_luci-theme-argon=y' .config
+          grep -q '^CONFIG_PACKAGE_luci-i18n-base-ar=' .config
 
       - name: Build
         run: |
