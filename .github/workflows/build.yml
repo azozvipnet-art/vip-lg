@@ -57,10 +57,7 @@ jobs:
       - name: VIP interface
         run: |
           tar -xzf vip.tar.gz -C openwrt
-          git clone -q https://github.com/jerrykuku/luci-theme-argon.git openwrt/package/luci-theme-argon
-          git -C openwrt/package/luci-theme-argon checkout -q 2480bac3c54b6dddcbef463b7bb106230deac9ae
-          python3 openwrt/brand.py openwrt/package/luci-theme-argon/ucode/template/themes/argon/sysauth.ut
-          rm openwrt/brand.py
+          test -f openwrt/files/usr/share/ucode/luci/template/themes/bootstrap/sysauth.ut
           chmod -R a+rX openwrt/files
 
       - name: Configure
@@ -77,13 +74,11 @@ jobs:
           CONFIG_PACKAGE_lldpd=y
           CONFIG_PACKAGE_ethtool=y
           CONFIG_PACKAGE_coreutils=y
-          CONFIG_PACKAGE_luci-theme-argon=y
           CONFIG_LUCI_LANG_ar=y
           END
           make defconfig
           grep -q '^CONFIG_TARGET_ramips_mt7621_DEVICE_mercury_gapm7200=y' .config
           grep -q '^CONFIG_PACKAGE_ethtool=y' .config
-          grep -q '^CONFIG_PACKAGE_luci-theme-argon=y' .config
           grep -q '^CONFIG_PACKAGE_luci-i18n-base-ar=' .config
 
       - name: Build
